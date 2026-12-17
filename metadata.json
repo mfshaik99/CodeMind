@@ -1,0 +1,6 @@
+{
+  "name": "CodeMind AI",
+  "description": "Memory-powered intelligent code review agent using Hindsight and Groq.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

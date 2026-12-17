@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f7f6f2;
+    color: #1c1f24;
+    color-scheme: light;
+  }
+
+  html.dark {
+    background-color: #1e1e1e;
+    color: #d4d4d4;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+
+  code, pre, kbd, samp {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background-color: #0d9488;
+    color: #ffffff;
+  }
+
+  html.dark ::selection {
+    background-color: #264f78;
+    color: #ffffff;
+  }
+}
+
+/* Light Theme Signature Ambient Canvas — Warm Ivory + Subtle Teal/Sky Softness */
+.app-canvas {
+  background-color: #f7f6f2;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(13, 148, 136, 0.065), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 88% 0%, rgba(2, 132, 199, 0.055), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(217, 119, 6, 0.03), transparent 60%);
+  color: #1c1f24;
+}
+
+/* Dark Theme — Pure Monochrome VS Code Default Workspace (#1E1E1E), Zero Glass/Glow */
+html.dark .app-canvas {
+  background-color: #1e1e1e;
+  background-image: none;
+  color: #d4d4d4;
+}
+
+/* Surface Primitives: Frosted Glass in Light, Solid Elevated Panel (#2D2D30) in Dark */
+.surface-panel {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -8px rgba(15, 23, 42, 0.06);
+}
+
+html.dark .surface-panel {
+  background-color: #2d2d30;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #3e3e42;
+  box-shadow: none;
+}
+
+.surface-panel-hover {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.surface-panel-hover:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.05),
+    0 12px 28px -8px rgba(13, 148, 136, 0.1);
+}
+
+html.dark .surface-panel-hover:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: #55555b;
+}
+
+.surface-subtle {
+  background-color: rgba(244, 243, 238, 0.72);
+  border: 1px solid rgba(214, 211, 204, 0.65);
+}
+
+html.dark .surface-subtle {
+  background-color: #252526;
+  border: 1px solid #3e3e42;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth Page & Modal Transitions */
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-page-enter {
+  animation: pageEnter 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-enter,
+  .surface-panel-hover {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* CodeMirror Dual-Theme Polish */
+.cm-editor {
+  font-family: var(--font-mono) !important;
+  font-size: 13px !important;
+  line-height: 1.65 !important;
+  outline: none !important;
+}
+
+.cm-editor .cm-scroller {
+  font-family: var(--font-mono) !important;
+}
+
+html.dark .cm-editor,
+html.dark .cm-editor .cm-scroller {
+  background-color: #1e1e1e !important;
+  color: #d4d4d4 !important;
+}
+
+html.dark .cm-editor .cm-scroller::-webkit-scrollbar,
+html.dark pre::-webkit-scrollbar,
+html.dark .overflow-x-auto::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html.dark .cm-editor .cm-scroller::-webkit-scrollbar-track,
+html.dark pre::-webkit-scrollbar-track,
+html.dark .overflow-x-auto::-webkit-scrollbar-track {
+  background: #1e1e1e;
+}
+
+html.dark .cm-editor .cm-scroller::-webkit-scrollbar-thumb,
+html.dark pre::-webkit-scrollbar-thumb,
+html.dark .overflow-x-auto::-webkit-scrollbar-thumb {
+  background: #424242;
+  border-radius: 9999px;
+}
+
+html.dark .cm-editor .cm-scroller::-webkit-scrollbar-thumb:hover,
+html.dark pre::-webkit-scrollbar-thumb:hover,
+html.dark .overflow-x-auto::-webkit-scrollbar-thumb:hover {
+  background: #55555b;
+}
+
+/* CodeMirror Search Panel Styling */
+.cm-panels {
+  background-color: #f4f3ee !important;
+  border-top: 1px solid #e2dfd7 !important;
+  color: #1c1f24 !important;
+}
+
+html.dark .cm-panels {
+  background-color: #252526 !important;
+  border-top: 1px solid #3e3e42 !important;
+  color: #d4d4d4 !important;
+}
+
+html.dark .cm-textfield {
+  background-color: #3c3c3c !important;
+  border: 1px solid #3e3e42 !important;
+  color: #ffffff !important;
+}
+
+html.dark .cm-button {
+  background-image: none !important;
+  background-color: #3c3c3c !important;
+  border: 1px solid #3e3e42 !important;
+  color: #d4d4d4 !important;
+}
+
+html.dark .cm-button:hover {
+  background-color: #4a4a4e !important;
+}
+
+html.dark .cm-panel.cm-search label {
+  color: #cccccc !important;
+}
+
+html.dark .cm-panel.cm-search input[type="checkbox"] {
+  accent-color: #0e639c;
+}

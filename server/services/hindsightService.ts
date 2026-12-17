@@ -31,9 +31,32 @@ export function getHindsightDisplayUrl(): string | null {
   }
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function createClient(): HindsightClient {
-  const baseUrl = process.env.HINDSIGHT_BASE_URL?.trim() || '';
+  const rawBaseUrl = process.env.HINDSIGHT_BASE_URL?.trim() || '';
   const apiKey = process.env.HINDSIGHT_API_KEY?.trim() || '';
+  let baseUrl = rawBaseUrl;
+  try {
+    // Validate URL syntax early for clear diagnostics
+    new URL(baseUrl);
+  } catch {
+    throw new Error('HINDSIGHT_BASE_URL must be a valid http:// or https:// URL.');
+  }
   return new HindsightClient({
     baseUrl,
     apiKey,
@@ -103,8 +126,8 @@ export async function testHindsightConnection(bankId: string): Promise<{
 
   try {
     const client = createClient();
-    const version = await client.getVersion();
-    await ensureHindsightBank(bankId);
+    const version = await withTimeout(client.getVersion(), 12_000, 'Hindsight health check');
+    await withTimeout(ensureHindsightBank(bankId), 12_000, 'Hindsight bank initialization');
     return {
       ok: true,
       configured: true,
@@ -151,7 +174,7 @@ export async function retainMemoryInHindsight(params: {
 
   try {
     const client = createClient();
-    await ensureHindsightBank(params.bankId);
+    await withTimeout(ensureHindsightBank(params.bankId), 12_000, 'Hindsight bank initialization');
 
     const tierBanner =
       params.trustTier === 'verified_standard'
@@ -182,7 +205,8 @@ export async function retainMemoryInHindsight(params: {
       .filter(Boolean)
       .join('\n');
 
-    const response = await client.retain(params.bankId, formattedMemory, {
+    const response = await withTimeout(
+      client.retain(params.bankId, formattedMemory, {
       timestamp: new Date(),
       context: `CodeMind ${params.language} ${params.category} (${params.trustTier})`,
       documentId: params.documentId,
@@ -202,7 +226,10 @@ export async function retainMemoryInHindsight(params: {
         sourceReviewId: params.sourceReviewId ?? '',
         approvedAt: params.approvedAt ?? new Date().toISOString(),
       },
-    });
+    }),
+      20_000,
+      'Hindsight retain',
+    );
 
     return {
       ok: true,
@@ -248,13 +275,17 @@ export async function recallMemoriesFromHindsight(params: {
 
   try {
     const client = createClient();
-    const res = await client.recall(params.bankId, query, {
-      budget: 'mid',
-      maxTokens: 2048,
-      tags: ['lang:python'],
-      tagsMatch: 'any',
-      minScores: { final: 0.2 },
-    });
+    const res = await withTimeout(
+      client.recall(params.bankId, query, {
+        budget: 'mid',
+        maxTokens: 2048,
+        tags: ['lang:python'],
+        tagsMatch: 'any',
+        minScores: { final: 0.2 },
+      }),
+      12_000,
+      'Hindsight recall',
+    );
 
     const rawMemories: RecalledMemory[] = (res.results ?? [])
       .filter((item) => item.text && item.text.trim().length > 0)
@@ -323,10 +354,14 @@ export async function reflectWithHindsight(params: {
 
   try {
     const client = createClient();
-    const res = await client.reflect(params.bankId, query, {
-      budget: 'mid',
-      includeFacts: true,
-    });
+    const res = await withTimeout(
+      client.reflect(params.bankId, query, {
+        budget: 'mid',
+        includeFacts: true,
+      }),
+      25_000,
+      'Hindsight reflect',
+    );
 
     const memoriesUsed = res.based_on?.memories ?? [];
     return {
@@ -367,7 +402,11 @@ export async function listHindsightBankMemories(bankId: string, limit = 50): Pro
 
   try {
     const client = createClient();
-    const list = await client.listMemories(bankId, { limit });
+    const list = await withTimeout(
+      client.listMemories(bankId, { limit }),
+      12_000,
+      'Hindsight listMemories',
+    );
     return {
       ok: true,
       configured: true,

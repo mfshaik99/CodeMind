@@ -292,4 +292,15 @@ test('mergeFindings deduplicates overlapping static AST and memory_standard AI f
   assert.equal(merged[0].appliedMemory?.memoryTitle, 'Cursor standard');
 });
 
+test('Python AST handles null bytes and extreme nesting without crashing', async () => {
+  const nullByteRes = await analyzePythonAst('x = "abc\x00def"\n');
+  assert.equal(nullByteRes.validSyntax, false);
+  assert.ok(nullByteRes.findings.some((f) => f.ruleId === 'CM-SYNTAX-ERR'));
+
+  const deeplyNested = `${'('.repeat(1200)}1${')'.repeat(1200)}\n`;
+  const deepRes = await analyzePythonAst(deeplyNested);
+  assert.equal(deepRes.validSyntax, false);
+  assert.ok(deepRes.findings.some((f) => f.ruleId === 'CM-SYNTAX-ERR'));
+});
+
 

@@ -818,15 +818,14 @@ def analyze(source: str) -> Dict[str, Any]:
     lines = source.splitlines()
     non_empty = sum(1 for ln in lines if ln.strip())
 
-    try:
-        tree = ast.parse(source)
-    except SyntaxError as exc:
+    def syntax_or_parser_error(msg: str, lineno: int = 1, offset: int = 0) -> Dict[str, Any]:
+        safe_line = max(1, lineno or 1)
         return {
             "validSyntax": False,
             "syntaxError": {
-                "message": exc.msg or "Invalid Python syntax",
-                "line": exc.lineno or 1,
-                "offset": exc.offset or 0,
+                "message": msg or "Invalid Python syntax",
+                "line": safe_line,
+                "offset": offset or 0,
             },
             "linesOfCode": len(lines),
             "nonEmptyLines": non_empty,
@@ -839,10 +838,10 @@ def analyze(source: str) -> Dict[str, Any]:
                     "title": "Python syntax error prevents AST traversal",
                     "category": "Bugs and Logical Errors",
                     "severity": "Critical",
-                    "line": exc.lineno or 1,
-                    "column": exc.offset or 0,
-                    "snippet": get_source_segment(lines, exc.lineno or 1),
-                    "explanation": f"Python 3.11 parser failed: {exc.msg}",
+                    "line": safe_line,
+                    "column": offset or 0,
+                    "snippet": get_source_segment(lines, safe_line),
+                    "explanation": f"Python 3.11 parser failed: {msg}",
                     "whyItMatters": "Syntactically invalid Python cannot execute or pass static analysis checks.",
                     "recommendation": "Fix the syntax error at the indicated line and re-run the review.",
                     "confirmed": True,
@@ -851,8 +850,18 @@ def analyze(source: str) -> Dict[str, Any]:
             ],
         }
 
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return syntax_or_parser_error(exc.msg or "Invalid Python syntax", exc.lineno or 1, exc.offset or 0)
+    except (ValueError, RecursionError) as exc:
+        return syntax_or_parser_error(str(exc) or "Input could not be parsed by Python AST", 1, 0)
+
     visitor = SecurityAndQualityVisitor(lines)
-    visitor.visit(tree)
+    try:
+        visitor.visit(tree)
+    except RecursionError:
+        return syntax_or_parser_error("Source code exceeds Python AST maximum nesting depth", 1, 0)
 
     return {
         "validSyntax": True,
@@ -866,6 +875,8 @@ def analyze(source: str) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     raw_input = sys.stdin.read()
     result = analyze(raw_input)
     print(json.dumps(result))

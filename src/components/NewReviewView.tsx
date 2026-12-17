@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { python } from '@codemirror/lang-python';
 import { openSearchPanel } from '@codemirror/search';
@@ -41,26 +41,39 @@ export function NewReviewView({
   const [reviewStage, setReviewStage] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
+  const stageTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (stageTimerRef.current !== null) {
+        window.clearTimeout(stageTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setError(null);
 
-    if (!file.name.endsWith('.py')) {
-      setError('Only Python (.py) source files are currently supported.');
-      return;
-    }
-    if (file.size > 200_000) {
-      setError('Uploaded file exceeds the 200 KB size limit.');
-      return;
-    }
-
     try {
+      if (!file.name.toLowerCase().endsWith('.py')) {
+        setError('Only Python (.py) source files are currently supported.');
+        return;
+      }
+      if (file.size > 200_000) {
+        setError('Uploaded file exceeds the 200 KB size limit.');
+        return;
+      }
+
       const text = await file.text();
       setFileName(file.name);
       setSourceCode(text);
     } catch {
       setError('Failed to read the uploaded file.');
+    } finally {
+      inputEl.value = '';
     }
   };
 
@@ -95,10 +108,17 @@ export function NewReviewView({
       setError('Please enter or upload Python source code before running a review.');
       return;
     }
+    if (new Blob([sourceCode]).size > 200_000) {
+      setError('Submitted source code exceeds the 200 KB size limit.');
+      return;
+    }
 
     setSubmitting(true);
     setReviewStage('Parsing Python 3.11 AST & recalling Hindsight team memories...');
-    const timer = window.setTimeout(() => {
+    if (stageTimerRef.current !== null) {
+      window.clearTimeout(stageTimerRef.current);
+    }
+    stageTimerRef.current = window.setTimeout(() => {
       setReviewStage('Synthesizing findings & checking team standards...');
     }, 900);
 
@@ -113,7 +133,10 @@ export function NewReviewView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Code review failed.');
     } finally {
-      window.clearTimeout(timer);
+      if (stageTimerRef.current !== null) {
+        window.clearTimeout(stageTimerRef.current);
+        stageTimerRef.current = null;
+      }
       setSubmitting(false);
       setReviewStage('');
     }

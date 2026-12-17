@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Brain,
   CheckCircle2,
   FilePlus2,
   History,
   LayoutDashboard,
+  Loader2,
   Menu,
   Moon,
   PanelLeftClose,
@@ -24,6 +25,7 @@ import {
   submitReview,
 } from './api';
 import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { NewReviewView } from './components/NewReviewView';
 import { ReviewHistoryView } from './components/ReviewHistoryView';
 import { ReviewReportView } from './components/ReviewReportView';
@@ -67,14 +69,20 @@ export default function App() {
 
   const [reviews, setReviews] = useState<ReviewListItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
 
   const [selectedReview, setSelectedReview] = useState<ReviewRecord | null>(null);
   const [selectedAutoFixes, setSelectedAutoFixes] = useState<AutoFixRecord[]>([]);
+  const [openingReviewId, setOpeningReviewId] = useState<string | null>(null);
+  const activeReviewRequestRef = useRef<string | null>(null);
+
   const [memories, setMemories] = useState<MemoriesPayload | null>(null);
   const [memoriesLoading, setMemoriesLoading] = useState(false);
+  const [memoriesError, setMemoriesError] = useState<string | null>(null);
 
   const [settingsData, setSettingsData] = useState<AppSettingsPayload | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   useEffect(() => {
     persistTheme(theme);
@@ -119,9 +127,13 @@ export default function App() {
 
   const loadHistory = useCallback(async () => {
     setReviewsLoading(true);
+    setReviewsError(null);
     try {
       const list = await fetchReviews();
       setReviews(list);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load review history.';
+      setReviewsError(msg);
     } finally {
       setReviewsLoading(false);
     }
@@ -129,9 +141,13 @@ export default function App() {
 
   const loadMemories = useCallback(async () => {
     setMemoriesLoading(true);
+    setMemoriesError(null);
     try {
       const payload = await fetchMemories();
       setMemories(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load team memories.';
+      setMemoriesError(msg);
     } finally {
       setMemoriesLoading(false);
     }
@@ -139,9 +155,13 @@ export default function App() {
 
   const loadSettings = useCallback(async () => {
     setSettingsLoading(true);
+    setSettingsError(null);
     try {
       const payload = await fetchSettings();
       setSettingsData(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load settings.';
+      setSettingsError(msg);
     } finally {
       setSettingsLoading(false);
     }
@@ -153,6 +173,8 @@ export default function App() {
   }, [loadDashboard, loadSettings]);
 
   const navigate = (page: AppPage) => {
+    activeReviewRequestRef.current = null;
+    setOpeningReviewId(null);
     setActivePage(page);
     setMobileMenuOpen(false);
     if (page === 'dashboard') void loadDashboard();
@@ -162,18 +184,27 @@ export default function App() {
   };
 
   const openReview = async (reviewId: string) => {
+    activeReviewRequestRef.current = reviewId;
+    setOpeningReviewId(reviewId);
     try {
       const { review, autoFixes } = await fetchReviewWithFixes(reviewId);
+      if (activeReviewRequestRef.current !== reviewId) return;
       setSelectedReview(review);
       setSelectedAutoFixes(autoFixes);
       setActivePage('report');
-    } catch {
+    } catch (err) {
+      if (activeReviewRequestRef.current !== reviewId) return;
       addToast({
         type: 'error',
         title: 'Report Unavailable',
-        description: 'Could not load the selected review report.',
+        description:
+          err instanceof Error ? err.message : 'Could not load the selected review report.',
       });
       navigate('history');
+    } finally {
+      if (activeReviewRequestRef.current === reviewId) {
+        setOpeningReviewId(null);
+      }
     }
   };
 
@@ -523,83 +554,115 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
-          {activePage === 'dashboard' && (
-            <DashboardView
-              data={dashboard}
-              loading={dashboardLoading}
-              error={dashboardError}
-              onNavigate={navigate}
-              onOpenReview={openReview}
-            />
+          {openingReviewId && (
+            <div
+              role="status"
+              className="mb-4 surface-panel rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-slate-600 dark:text-[#D4D4D4]"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-600 dark:text-[#3794FF]" aria-hidden="true" />
+              <span>Loading review report...</span>
+            </div>
           )}
 
-          {activePage === 'new-review' && (
-            <NewReviewView
-              theme={theme}
-              onReviewCompleted={(review) => {
-                setSelectedReview(review);
-                setSelectedAutoFixes([]);
-                setActivePage('report');
-                void loadDashboard();
-                addToast({
-                  type: 'success',
-                  title: 'Code Review Completed',
-                  description: `${review.fileName} · ${review.summary.totalFindings} ${review.summary.totalFindings === 1 ? 'finding' : 'findings'}`,
-                });
-              }}
-              hindsightConfigured={hindsightConfigured}
-              groqConfigured={groqConfigured}
-              activeModel={integrationStatus?.groq.defaultModel ?? 'openai/gpt-oss-120b'}
-            />
-          )}
+          <ErrorBoundary resetKey={activePage} onReset={() => navigate('dashboard')}>
+            {activePage === 'dashboard' && (
+              <DashboardView
+                data={dashboard}
+                loading={dashboardLoading}
+                error={dashboardError}
+                onRetry={() => void loadDashboard()}
+                onNavigate={navigate}
+                onOpenReview={openReview}
+              />
+            )}
 
-          {activePage === 'report' && selectedReview && (
-            <ReviewReportView
-              review={selectedReview}
-              initialAutoFixes={selectedAutoFixes}
-              theme={theme}
-              onReviewUpdated={(updated) => {
-                setSelectedReview(updated);
-                void loadDashboard();
-              }}
-              onNavigateNewReview={() => navigate('new-review')}
-              onRunFollowUpReview={handleRunFollowUpReview}
-              onNotify={addToast}
-            />
-          )}
+            {activePage === 'new-review' && (
+              <NewReviewView
+                theme={theme}
+                onReviewCompleted={(review) => {
+                  setSelectedReview(review);
+                  setSelectedAutoFixes([]);
+                  setActivePage('report');
+                  void loadDashboard();
+                  addToast({
+                    type: 'success',
+                    title: 'Code Review Completed',
+                    description: `${review.fileName} · ${review.summary.totalFindings} ${review.summary.totalFindings === 1 ? 'finding' : 'findings'}`,
+                  });
+                }}
+                hindsightConfigured={hindsightConfigured}
+                groqConfigured={groqConfigured}
+                activeModel={integrationStatus?.groq.defaultModel ?? 'openai/gpt-oss-120b'}
+              />
+            )}
 
-          {activePage === 'history' && (
-            <ReviewHistoryView
-              reviews={reviews}
-              loading={reviewsLoading}
-              onOpenReview={openReview}
-              onNavigateNew={() => navigate('new-review')}
-            />
-          )}
+            {activePage === 'report' &&
+              (selectedReview ? (
+                <ReviewReportView
+                  review={selectedReview}
+                  initialAutoFixes={selectedAutoFixes}
+                  theme={theme}
+                  onReviewUpdated={(updated) => {
+                    setSelectedReview(updated);
+                    void loadDashboard();
+                  }}
+                  onNavigateNewReview={() => navigate('new-review')}
+                  onRunFollowUpReview={handleRunFollowUpReview}
+                  onNotify={addToast}
+                />
+              ) : (
+                <div className="surface-panel rounded-xl p-8 text-center space-y-3">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    No review report selected
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('history')}
+                    className="px-4 py-2 text-xs font-medium rounded-lg text-white bg-teal-600 hover:bg-teal-700 dark:bg-[#0E639C] dark:hover:bg-[#1177BB]"
+                  >
+                    Browse Review History
+                  </button>
+                </div>
+              ))}
 
-          {activePage === 'memory' && (
-            <TeamMemoryView
-              data={memories}
-              loading={memoriesLoading}
-              onRefresh={loadMemories}
-              onOpenReview={openReview}
-              onNotify={addToast}
-            />
-          )}
+            {activePage === 'history' && (
+              <ReviewHistoryView
+                reviews={reviews}
+                loading={reviewsLoading}
+                error={reviewsError}
+                onRetry={() => void loadHistory()}
+                onOpenReview={openReview}
+                onNavigateNew={() => navigate('new-review')}
+              />
+            )}
 
-          {activePage === 'settings' && (
-            <SettingsView
-              data={settingsData}
-              loading={settingsLoading}
-              theme={theme}
-              onChangeTheme={setTheme}
-              onUpdated={(next) => {
-                setSettingsData(next);
-                void loadDashboard();
-              }}
-              onNotify={addToast}
-            />
-          )}
+            {activePage === 'memory' && (
+              <TeamMemoryView
+                data={memories}
+                loading={memoriesLoading}
+                error={memoriesError}
+                onRefresh={loadMemories}
+                onOpenReview={openReview}
+                onNotify={addToast}
+              />
+            )}
+
+            {activePage === 'settings' && (
+              <SettingsView
+                data={settingsData}
+                loading={settingsLoading}
+                error={settingsError}
+                onRetry={() => void loadSettings()}
+                theme={theme}
+                onChangeTheme={setTheme}
+                onUpdated={(next) => {
+                  setSettingsData(next);
+                  void loadDashboard();
+                }}
+                onNotify={addToast}
+              />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
 

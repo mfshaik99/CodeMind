@@ -342,38 +342,77 @@ export async function analyzePythonAst(sourceCode: string): Promise<PythonAstMet
     const child = spawn('python3', [scriptPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
-      timeout: 5000,
     });
 
+    const MAX_STREAM_BYTES = 2 * 1024 * 1024;
     let stdout = '';
     let stderr = '';
+    let settled = false;
+
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    };
+
+    const finishSuccess = (metrics: PythonAstMetrics) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(metrics);
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore kill failures on already-exited processes
+      }
+      finishError(new Error('Python AST analyzer timed out after 5 seconds.'));
+    }, 5000);
 
     child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      if (stdout.length < MAX_STREAM_BYTES) {
+        stdout += chunk.toString('utf8');
+      }
     });
 
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      if (stderr.length < MAX_STREAM_BYTES) {
+        stderr += chunk.toString('utf8');
+      }
+    });
+
+    child.stdin.on('error', (err) => {
+      // Prevent unhandled EPIPE if python3 exits before stdin completes
+      if ((err as NodeJS.ErrnoException).code !== 'EPIPE') {
+        finishError(new Error(`Failed to send code to Python AST analyzer: ${err.message}`));
+      }
     });
 
     child.on('error', (err) => {
-      reject(new Error(`Python AST analyzer failed to launch: ${err.message}`));
+      finishError(new Error(`Python AST analyzer failed to launch: ${err.message}`));
     });
 
     child.on('close', (code) => {
+      if (settled) return;
       if (code !== 0) {
-        reject(new Error(`Python AST analyzer exited with code ${code}: ${stderr.trim()}`));
+        finishError(new Error(`Python AST analyzer exited with code ${code}: ${stderr.trim() || 'Unknown parser failure'}`));
         return;
       }
       try {
         const parsed = JSON.parse(stdout) as PythonAstMetrics;
-        resolve(parsed);
+        if (!parsed || typeof parsed !== 'object') {
+          finishError(new Error('Python AST analyzer returned an invalid payload.'));
+          return;
+        }
+        finishSuccess(parsed);
       } catch (err) {
-        reject(new Error(`Failed to parse Python AST output: ${(err as Error).message}`));
+        finishError(new Error(`Failed to parse Python AST output: ${(err as Error).message}`));
       }
     });
 
-    child.stdin.write(sourceCode, 'utf8');
-    child.stdin.end();
+    child.stdin.end(sourceCode, 'utf8');
   });
 }

@@ -6,6 +6,7 @@ import {
   FileCode2,
   FilePlus2,
   Layers,
+  RefreshCw,
   Repeat,
   ShieldAlert,
   TrendingDown,
@@ -19,6 +20,7 @@ interface DashboardViewProps {
   data: DashboardData | null;
   loading: boolean;
   error: string | null;
+  onRetry?: () => void;
   onNavigate: (page: AppPage) => void;
   onOpenReview: (reviewId: string) => void;
 }
@@ -27,6 +29,7 @@ export function DashboardView({
   data,
   loading,
   error,
+  onRetry,
   onNavigate,
   onOpenReview,
 }: DashboardViewProps) {
@@ -44,13 +47,25 @@ export function DashboardView({
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
-      <div className="surface-panel rounded-xl p-6 border-red-200 dark:border-red-900/60">
-        <h2 className="text-base font-semibold text-red-700 dark:text-red-400">
-          Failed to load dashboard
-        </h2>
-        <p className="mt-1 text-sm text-slate-600 dark:text-[#9D9D9D]">{error}</p>
+      <div className="surface-panel rounded-xl p-6 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-red-700 dark:text-red-400">
+            Failed to load dashboard
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-[#9D9D9D]">{error}</p>
+        </div>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg text-white bg-teal-600 hover:bg-teal-700 dark:bg-[#0E639C] dark:hover:bg-[#1177BB] transition-colors whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -121,6 +136,26 @@ export function DashboardView({
 
   return (
     <div className="space-y-6 animate-page-enter">
+      {error && (
+        <div
+          role="alert"
+          className="surface-panel rounded-xl px-5 py-3.5 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-red-700 dark:text-red-400 font-medium">
+            Could not refresh dashboard metrics: {error}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-[#3E3E42] bg-white/80 dark:bg-[#3C3C3C] text-slate-800 dark:text-[#D4D4D4] hover:bg-white dark:hover:bg-[#46464A] shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
       {/* Hero Welcome Banner */}
       <section className="surface-panel rounded-xl p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1.5 max-w-2xl">

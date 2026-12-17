@@ -15,6 +15,7 @@ import {
 } from './server/analyzer/pythonAst.ts';
 import {
   AVAILABLE_GROQ_MODELS,
+  getDefaultGroqModel,
   isGroqConfigured,
   runGroqCodeReview,
   sanitizeApiError,
@@ -24,6 +25,7 @@ import {
   validatePythonAutoFix,
 } from './server/services/autoFixService.ts';
 import {
+  getDefaultBankId,
   getHindsightDisplayUrl,
   isHindsightConfigured,
   listHindsightBankMemories,
@@ -64,19 +66,34 @@ function detectTechnologies(imports: string[], sourceCode: string): string {
   return detected.size > 0 ? Array.from(detected).join(', ') : 'Python Standard Library';
 }
 
-async function getIntegrationStatus(): Promise<IntegrationStatus> {
-  const settings = await store.getSettings();
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+async function getIntegrationStatus(opts?: { checkDb?: boolean }): Promise<IntegrationStatus> {
+  let groqModel = getDefaultGroqModel();
+  let bankId = getDefaultBankId();
+  try {
+    const settings = await store.getSettings();
+    groqModel = settings.groqModel;
+    bankId = settings.hindsightBankId;
+  } catch (err) {
+    if (!opts?.checkDb) throw err;
+  }
   return {
     groq: {
       configured: isGroqConfigured(),
-      defaultModel: settings.groqModel,
+      defaultModel: groqModel,
       availableModels: [...AVAILABLE_GROQ_MODELS],
     },
     hindsight: {
       configured: isHindsightConfigured(),
       baseUrlConfigured: Boolean(process.env.HINDSIGHT_BASE_URL?.trim()),
       baseUrlDisplay: getHindsightDisplayUrl(),
-      bankId: settings.hindsightBankId,
+      bankId,
     },
     database: {
       engine: store.getEngine(),
@@ -99,8 +116,16 @@ async function createApp() {
 
   app.get('/api/health', async (_req, res) => {
     try {
-      const status = await getIntegrationStatus();
-      res.json({ ok: true, status });
+      const [status, dbCheck] = await Promise.all([
+        getIntegrationStatus({ checkDb: true }),
+        store.ping(),
+      ]);
+      res.json({
+        ok: true,
+        databaseConnected: dbCheck.connected,
+        ...(dbCheck.error ? { databaseError: sanitizeApiError(dbCheck.error) } : {}),
+        status,
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: sanitizeApiError(err) });
     }
@@ -269,7 +294,7 @@ async function createApp() {
 
   app.post('/api/reviews', async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const sourceCode = typeof body.sourceCode === 'string' ? body.sourceCode : '';
       const rawFileName =
         typeof body.fileName === 'string' && body.fileName.trim()
@@ -310,7 +335,10 @@ async function createApp() {
       const existingFlight = inFlightSubmissions.get(submissionKey);
       if (existingFlight) {
         const review = await existingFlight;
-        res.status(200).json({ review, deduplicated: true });
+        const resolvedAutoFix = sourceAutoFixId
+          ? await store.getAutoFix(sourceAutoFixId)
+          : null;
+        res.status(200).json({ review, resolvedAutoFix, deduplicated: true });
         return;
       }
 
@@ -467,14 +495,20 @@ async function createApp() {
 
       const promise = runReviewPipeline();
       inFlightSubmissions.set(submissionKey, promise);
+      let succeeded = false;
       try {
         const record = await promise;
+        succeeded = true;
         const resolvedAutoFix = sourceAutoFixId
           ? await store.getAutoFix(sourceAutoFixId)
           : null;
         res.status(201).json({ review: record, resolvedAutoFix });
       } finally {
-        windowLikeDelayDelete(submissionKey);
+        if (succeeded) {
+          windowLikeDelayDelete(submissionKey);
+        } else {
+          inFlightSubmissions.delete(submissionKey);
+        }
       }
     } catch (err) {
       res.status(500).json({ error: sanitizeApiError(err) });
@@ -494,7 +528,7 @@ async function createApp() {
   app.post('/api/reviews/:id/findings/:findingId/autofix', async (req, res) => {
     try {
       const { id, findingId } = req.params;
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const developerHint =
         typeof body.developerHint === 'string'
           ? body.developerHint.trim().slice(0, 600)
@@ -574,11 +608,19 @@ async function createApp() {
   app.post('/api/reviews/:id/findings/:findingId/autofix/:fixId/decision', async (req, res) => {
     try {
       const { id, findingId, fixId } = req.params;
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const action = body.action;
 
       if (action !== 'accept' && action !== 'reject' && action !== 'edit') {
         res.status(400).json({ error: 'Invalid AutoFix decision action.' });
+        return;
+      }
+
+      if (
+        action === 'edit' &&
+        (typeof body.correctedCode !== 'string' || !body.correctedCode.trim())
+      ) {
+        res.status(400).json({ error: 'Edited fix code cannot be empty.' });
         return;
       }
 
@@ -597,6 +639,10 @@ async function createApp() {
         typeof body.correctedCode === 'string' && body.correctedCode.trim()
           ? body.correctedCode.replace(/\r\n/g, '\n')
           : existingFix.correctedCode;
+      if (Buffer.byteLength(correctedCode, 'utf8') > MAX_CODE_BYTES) {
+        res.status(413).json({ error: `AutoFix code exceeds ${MAX_CODE_BYTES / 1000} KB limit.` });
+        return;
+      }
       const developerNote =
         typeof body.developerNote === 'string' && body.developerNote.trim()
           ? body.developerNote.trim().slice(0, 800)
@@ -654,7 +700,7 @@ async function createApp() {
   app.post('/api/reviews/:id/findings/:findingId/feedback', async (req, res) => {
     try {
       const { id, findingId } = req.params;
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const action = body.action;
       if (action !== 'approve' && action !== 'reject' && action !== 'correct') {
         res.status(400).json({ error: 'Invalid feedback action.' });
@@ -846,7 +892,7 @@ async function createApp() {
 
   app.post('/api/memories/check-duplicates', async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const title = typeof body.title === 'string' ? body.title.trim() : '';
       const content = typeof body.content === 'string' ? body.content.trim() : '';
       const excludeId = typeof body.excludeId === 'string' ? body.excludeId.trim() : undefined;
@@ -887,7 +933,7 @@ async function createApp() {
 
   app.post('/api/memories', async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const title = typeof body.title === 'string' ? body.title.trim() : '';
       const content = typeof body.content === 'string' ? body.content.trim() : '';
       if (!title || !content) {
@@ -1025,7 +1071,15 @@ async function createApp() {
         return;
       }
 
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
+      if (typeof body.title === 'string' && !body.title.trim()) {
+        res.status(400).json({ error: 'Memory title cannot be empty.' });
+        return;
+      }
+      if (typeof body.content === 'string' && !body.content.trim()) {
+        res.status(400).json({ error: 'Memory rule content cannot be empty.' });
+        return;
+      }
       const settings = await store.getSettings();
       const now = new Date().toISOString();
 
@@ -1170,7 +1224,7 @@ async function createApp() {
 
   app.post('/api/memories/reflect', async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
       const question =
         typeof body.question === 'string' && body.question.trim()
           ? body.question.trim()
@@ -1250,11 +1304,23 @@ async function createApp() {
 
   app.patch('/api/settings', async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = asRecord(req.body);
+      const rawModel = typeof body.groqModel === 'string' ? body.groqModel.trim() : undefined;
+      const rawBankId =
+        typeof body.hindsightBankId === 'string' ? body.hindsightBankId.trim() : undefined;
+
+      if (rawModel !== undefined && (!rawModel || rawModel.length > 120)) {
+        res.status(400).json({ error: 'Invalid Groq model identifier.' });
+        return;
+      }
+      if (rawBankId !== undefined && (!rawBankId || rawBankId.length > 120 || !/^[a-zA-Z0-9._-]+$/.test(rawBankId))) {
+        res.status(400).json({ error: 'Hindsight Bank ID must be 1-120 characters (letters, numbers, ".", "_", or "-").' });
+        return;
+      }
+
       const updated = await store.updateSettings({
-        groqModel: typeof body.groqModel === 'string' ? body.groqModel : undefined,
-        hindsightBankId:
-          typeof body.hindsightBankId === 'string' ? body.hindsightBankId : undefined,
+        groqModel: rawModel,
+        hindsightBankId: rawBankId,
         autoRecall: typeof body.autoRecall === 'boolean' ? body.autoRecall : undefined,
       });
       const status = await getIntegrationStatus();
@@ -1272,6 +1338,11 @@ async function createApp() {
     } catch (err) {
       res.status(500).json({ ok: false, message: sanitizeApiError(err) });
     }
+  });
+
+  // Ensure unknown /api/* routes always return JSON 404 rather than HTML SPA fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {
@@ -1294,6 +1365,36 @@ async function createApp() {
     });
   }
 
+  // Global Express error handler so malformed JSON bodies or payload limits return clean JSON
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      const expressErr = err as { type?: string; status?: number; statusCode?: number; message?: string };
+      if (expressErr?.type === 'entity.parse.failed') {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+      if (expressErr?.type === 'entity.too.large') {
+        res.status(413).json({ error: 'Request payload exceeds maximum allowed size (512 KB).' });
+        return;
+      }
+      const status = expressErr?.status || expressErr?.statusCode || 500;
+      if (req.path.startsWith('/api')) {
+        res.status(status).json({ error: sanitizeApiError(err) });
+        return;
+      }
+      res.status(status).send('Internal server error.');
+    },
+  );
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CodeMind AI server listening on http://localhost:${PORT}`);
   });
@@ -1304,6 +1405,10 @@ function windowLikeDelayDelete(key: string) {
     inFlightSubmissions.delete(key);
   }, 3000);
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Promise Rejection:', sanitizeApiError(reason));
+});
 
 createApp().catch((err) => {
   console.error('Failed to start CodeMind AI server:', err);

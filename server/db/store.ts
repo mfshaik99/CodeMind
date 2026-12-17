@@ -29,6 +29,15 @@ interface ProposalMetadata {
   reflectFacts?: Array<{ id: string; text: string; type: string }>;
 }
 
+function safeJsonParse<T>(raw: unknown): T | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
 class Store {
   private sqlite: DatabaseSyncType | null = null;
   private pgPool: Pool | null = null;
@@ -46,8 +55,18 @@ class Store {
     this.initPromise = (async () => {
       const dbUrl = process.env.DATABASE_URL?.trim();
       if (dbUrl) {
-        this.pgPool = new Pool({ connectionString: dbUrl, connectionTimeoutMillis: 8000 });
-      await this.pgPool.query(`
+        const pool = new Pool({
+          connectionString: dbUrl,
+          connectionTimeoutMillis: 8000,
+          idleTimeoutMillis: 30000,
+          max: 10,
+        });
+        pool.on('error', (err) => {
+          console.error('PostgreSQL pool idle client error (handled):', err.message);
+        });
+        this.pgPool = pool;
+        try {
+          await pool.query(`
         CREATE TABLE IF NOT EXISTS reviews (
           id TEXT PRIMARY KEY,
           created_at TEXT NOT NULL,
@@ -103,6 +122,11 @@ class Store {
           value TEXT NOT NULL
         );
       `);
+        } catch (err) {
+          this.pgPool = null;
+          await pool.end().catch(() => undefined);
+          throw err;
+        }
     } else {
       const { DatabaseSync } = await import('node:sqlite');
       const dataDir = path.resolve(process.cwd(), '.data');
@@ -185,6 +209,23 @@ class Store {
     }
   }
 
+  async ping(): Promise<{ connected: boolean; error?: string }> {
+    try {
+      await this.init();
+      if (this.pgPool) {
+        await this.pgPool.query('SELECT 1');
+      } else if (this.sqlite) {
+        this.sqlite.prepare('SELECT 1').get();
+      }
+      return { connected: true };
+    } catch (err) {
+      return {
+        connected: false,
+        error: err instanceof Error ? err.message : 'Database connection check failed',
+      };
+    }
+  }
+
   async saveReview(review: ReviewRecord): Promise<void> {
     await this.init();
     const payloadJson = JSON.stringify(review);
@@ -230,13 +271,17 @@ class Store {
       const res = await this.pgPool.query(
         'SELECT payload_json FROM reviews ORDER BY created_at DESC LIMIT 100',
       );
-      return res.rows.map((r) => JSON.parse(r.payload_json as string) as ReviewRecord);
+      return res.rows
+        .map((r) => safeJsonParse<ReviewRecord>(r.payload_json))
+        .filter((r): r is ReviewRecord => r !== null);
     }
     if (this.sqlite) {
       const rows = this.sqlite
         .prepare('SELECT payload_json FROM reviews ORDER BY created_at DESC LIMIT 100')
         .all() as Array<{ payload_json: string }>;
-      return rows.map((r) => JSON.parse(r.payload_json) as ReviewRecord);
+      return rows
+        .map((r) => safeJsonParse<ReviewRecord>(r.payload_json))
+        .filter((r): r is ReviewRecord => r !== null);
     }
     return [];
   }
@@ -246,13 +291,13 @@ class Store {
     if (this.pgPool) {
       const res = await this.pgPool.query('SELECT payload_json FROM reviews WHERE id = $1', [id]);
       if (res.rows.length === 0) return null;
-      return JSON.parse(res.rows[0].payload_json as string) as ReviewRecord;
+      return safeJsonParse<ReviewRecord>(res.rows[0].payload_json);
     }
     if (this.sqlite) {
       const row = this.sqlite
         .prepare('SELECT payload_json FROM reviews WHERE id = ?')
         .get(id) as { payload_json: string } | undefined;
-      return row ? (JSON.parse(row.payload_json) as ReviewRecord) : null;
+      return row ? safeJsonParse<ReviewRecord>(row.payload_json) : null;
     }
     return null;
   }
@@ -345,13 +390,13 @@ class Store {
     if (this.pgPool) {
       const res = await this.pgPool.query('SELECT payload_json FROM auto_fixes WHERE id = $1', [id]);
       if (res.rows.length === 0) return null;
-      return JSON.parse(res.rows[0].payload_json as string) as AutoFixRecord;
+      return safeJsonParse<AutoFixRecord>(res.rows[0].payload_json);
     }
     if (this.sqlite) {
       const row = this.sqlite
         .prepare('SELECT payload_json FROM auto_fixes WHERE id = ?')
         .get(id) as { payload_json: string } | undefined;
-      return row ? (JSON.parse(row.payload_json) as AutoFixRecord) : null;
+      return row ? safeJsonParse<AutoFixRecord>(row.payload_json) : null;
     }
     return null;
   }
@@ -363,13 +408,17 @@ class Store {
         'SELECT payload_json FROM auto_fixes WHERE review_id = $1 ORDER BY updated_at DESC',
         [reviewId],
       );
-      return res.rows.map((r) => JSON.parse(r.payload_json as string) as AutoFixRecord);
+      return res.rows
+        .map((r) => safeJsonParse<AutoFixRecord>(r.payload_json))
+        .filter((f): f is AutoFixRecord => f !== null);
     }
     if (this.sqlite) {
       const rows = this.sqlite
         .prepare('SELECT payload_json FROM auto_fixes WHERE review_id = ? ORDER BY updated_at DESC')
         .all(reviewId) as Array<{ payload_json: string }>;
-      return rows.map((r) => JSON.parse(r.payload_json) as AutoFixRecord);
+      return rows
+        .map((r) => safeJsonParse<AutoFixRecord>(r.payload_json))
+        .filter((f): f is AutoFixRecord => f !== null);
     }
     return [];
   }
@@ -380,13 +429,17 @@ class Store {
       const res = await this.pgPool.query(
         'SELECT payload_json FROM auto_fixes ORDER BY updated_at DESC LIMIT 200',
       );
-      return res.rows.map((r) => JSON.parse(r.payload_json as string) as AutoFixRecord);
+      return res.rows
+        .map((r) => safeJsonParse<AutoFixRecord>(r.payload_json))
+        .filter((f): f is AutoFixRecord => f !== null);
     }
     if (this.sqlite) {
       const rows = this.sqlite
         .prepare('SELECT payload_json FROM auto_fixes ORDER BY updated_at DESC LIMIT 200')
         .all() as Array<{ payload_json: string }>;
-      return rows.map((r) => JSON.parse(r.payload_json) as AutoFixRecord);
+      return rows
+        .map((r) => safeJsonParse<AutoFixRecord>(r.payload_json))
+        .filter((f): f is AutoFixRecord => f !== null);
     }
     return [];
   }
@@ -481,60 +534,64 @@ class Store {
     }
   }
 
+  private mapMemoryProposalRow(r: Record<string, unknown>): MemoryProposal {
+    const meta = safeJsonParse<ProposalMetadata>(r.metadata_json) ?? {};
+    return {
+      id: String(r.id),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+      reviewId: r.review_id ? String(r.review_id) : undefined,
+      findingId: r.finding_id ? String(r.finding_id) : undefined,
+      title: String(r.title),
+      content: String(r.content),
+      originalProblem: meta.originalProblem,
+      correctedRecommendation: meta.correctedRecommendation,
+      developerExplanation: meta.developerExplanation,
+      technology: meta.technology,
+      approvalHistory: meta.approvalHistory,
+      reflectFacts: meta.reflectFacts,
+      language: String(r.language),
+      category: r.category as MemoryProposal['category'],
+      severity: r.severity as MemoryProposal['severity'],
+      sourceContext: String(r.source_context),
+      trustTier: r.trust_tier as TrustTier,
+      hindsightSynced: Boolean(Number(r.hindsight_synced)),
+      hindsightDocumentId: r.hindsight_document_id ? String(r.hindsight_document_id) : undefined,
+      hindsightError: r.hindsight_error ? String(r.hindsight_error) : undefined,
+    };
+  }
+
   async listMemoryProposals(): Promise<MemoryProposal[]> {
     await this.init();
-    const mapRow = (r: Record<string, unknown>): MemoryProposal => {
-      let meta: ProposalMetadata = {};
-      if (typeof r.metadata_json === 'string' && r.metadata_json.trim()) {
-        try {
-          meta = JSON.parse(r.metadata_json) as ProposalMetadata;
-        } catch {
-          meta = {};
-        }
-      }
-      return {
-        id: String(r.id),
-        createdAt: String(r.created_at),
-        updatedAt: String(r.updated_at),
-        reviewId: r.review_id ? String(r.review_id) : undefined,
-        findingId: r.finding_id ? String(r.finding_id) : undefined,
-        title: String(r.title),
-        content: String(r.content),
-        originalProblem: meta.originalProblem,
-        correctedRecommendation: meta.correctedRecommendation,
-        developerExplanation: meta.developerExplanation,
-        technology: meta.technology,
-        approvalHistory: meta.approvalHistory,
-        reflectFacts: meta.reflectFacts,
-        language: String(r.language),
-        category: r.category as MemoryProposal['category'],
-        severity: r.severity as MemoryProposal['severity'],
-        sourceContext: String(r.source_context),
-        trustTier: r.trust_tier as TrustTier,
-        hindsightSynced: Boolean(Number(r.hindsight_synced)),
-        hindsightDocumentId: r.hindsight_document_id ? String(r.hindsight_document_id) : undefined,
-        hindsightError: r.hindsight_error ? String(r.hindsight_error) : undefined,
-      };
-    };
-
     if (this.pgPool) {
       const res = await this.pgPool.query(
         'SELECT * FROM memory_proposals ORDER BY updated_at DESC LIMIT 200',
       );
-      return res.rows.map(mapRow);
+      return res.rows.map((r) => this.mapMemoryProposalRow(r as Record<string, unknown>));
     }
     if (this.sqlite) {
       const rows = this.sqlite
         .prepare('SELECT * FROM memory_proposals ORDER BY updated_at DESC LIMIT 200')
         .all() as Array<Record<string, unknown>>;
-      return rows.map(mapRow);
+      return rows.map((r) => this.mapMemoryProposalRow(r));
     }
     return [];
   }
 
   async getMemoryProposal(id: string): Promise<MemoryProposal | null> {
-    const all = await this.listMemoryProposals();
-    return all.find((p) => p.id === id) ?? null;
+    await this.init();
+    if (this.pgPool) {
+      const res = await this.pgPool.query('SELECT * FROM memory_proposals WHERE id = $1', [id]);
+      if (res.rows.length === 0) return null;
+      return this.mapMemoryProposalRow(res.rows[0] as Record<string, unknown>);
+    }
+    if (this.sqlite) {
+      const row = this.sqlite
+        .prepare('SELECT * FROM memory_proposals WHERE id = ?')
+        .get(id) as Record<string, unknown> | undefined;
+      return row ? this.mapMemoryProposalRow(row) : null;
+    }
+    return null;
   }
 
   async logActivity(entry: MemoryActivityEntry): Promise<void> {

@@ -20,6 +20,8 @@ import type { ToastMessage } from './Toast';
 interface SettingsViewProps {
   data: AppSettingsPayload | null;
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   theme: ThemeMode;
   onChangeTheme: (theme: ThemeMode) => void;
   onUpdated: (next: AppSettingsPayload) => void;
@@ -29,6 +31,8 @@ interface SettingsViewProps {
 export function SettingsView({
   data,
   loading,
+  error,
+  onRetry,
   theme,
   onChangeTheme,
   onUpdated,
@@ -43,7 +47,10 @@ export function SettingsView({
   const [autoRecall, setAutoRecall] = useState(data?.settings.autoRecall ?? true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveMessage, setSaveMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
@@ -59,6 +66,29 @@ export function SettingsView({
       <div className="space-y-4 max-w-4xl">
         <div className="h-44 rounded-xl surface-panel animate-pulse" />
         <div className="h-64 rounded-xl surface-panel animate-pulse" />
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="surface-panel rounded-xl p-6 max-w-4xl border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-red-700 dark:text-red-400">
+            Failed to load settings
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-[#9D9D9D]">{error}</p>
+        </div>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg text-white bg-teal-600 hover:bg-teal-700 dark:bg-[#0E639C] dark:hover:bg-[#1177BB] transition-colors whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -84,16 +114,25 @@ export function SettingsView({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    const trimmedBank = bankId.trim() || 'codemind-team-standards';
+    if (!/^[a-zA-Z0-9._-]{1,120}$/.test(trimmedBank)) {
+      const msg =
+        'Hindsight Bank ID must be 1-120 characters (letters, numbers, ".", "_", or "-").';
+      setSaveMessage({ type: 'error', text: msg });
+      onNotify({ type: 'warning', title: 'Invalid Bank ID', description: msg });
+      return;
+    }
+
     setSaving(true);
     setSaveMessage(null);
     try {
       const next = await updateSettings({
         groqModel,
-        hindsightBankId: bankId.trim() || 'codemind-team-standards',
+        hindsightBankId: trimmedBank,
         autoRecall,
       });
       onUpdated(next);
-      setSaveMessage('Configuration preferences saved.');
+      setSaveMessage({ type: 'success', text: 'Configuration preferences saved.' });
       onNotify({
         type: 'success',
         title: 'Preferences Saved',
@@ -101,7 +140,7 @@ export function SettingsView({
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save settings.';
-      setSaveMessage(message);
+      setSaveMessage({ type: 'error', text: message });
       onNotify({
         type: 'error',
         title: 'Save Failed',
@@ -134,6 +173,26 @@ export function SettingsView({
 
   return (
     <div className="space-y-6 max-w-4xl animate-page-enter">
+      {error && (
+        <div
+          role="alert"
+          className="surface-panel rounded-xl px-5 py-3.5 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-red-700 dark:text-red-400 font-medium">
+            Could not refresh settings: {error}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-[#3E3E42] bg-white/80 dark:bg-[#3C3C3C] text-slate-800 dark:text-[#D4D4D4] hover:bg-white dark:hover:bg-[#46464A] shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
       {/* 1. Appearance & Theme Selection */}
       <section className="surface-panel rounded-xl p-6 space-y-4">
         <div className="flex items-start gap-3">
@@ -279,8 +338,15 @@ export function SettingsView({
         </label>
 
         {saveMessage && (
-          <div className="text-xs font-medium text-teal-700 dark:text-emerald-400" role="status">
-            {saveMessage}
+          <div
+            className={`text-xs font-medium ${
+              saveMessage.type === 'error'
+                ? 'text-red-700 dark:text-red-400'
+                : 'text-teal-700 dark:text-emerald-400'
+            }`}
+            role="status"
+          >
+            {saveMessage.text}
           </div>
         )}
 

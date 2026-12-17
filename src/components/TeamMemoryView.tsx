@@ -34,9 +34,16 @@ import type { ToastMessage } from './Toast';
 interface TeamMemoryViewProps {
   data: MemoriesPayload | null;
   loading: boolean;
+  error?: string | null;
   onRefresh: () => Promise<void>;
   onOpenReview?: (reviewId: string) => void;
   onNotify: (toast: Omit<ToastMessage, 'id'>) => void;
+}
+
+function formatTimestampSafe(value?: string): string {
+  if (!value) return 'Unknown date';
+  const ts = Date.parse(value);
+  return Number.isNaN(ts) ? 'Unknown date' : new Date(ts).toLocaleString();
 }
 
 const CATEGORIES: ReviewCategory[] = [
@@ -93,6 +100,7 @@ function trustTierMeta(tier: TrustTier): {
 export function TeamMemoryView({
   data,
   loading,
+  error,
   onRefresh,
   onOpenReview,
   onNotify,
@@ -248,6 +256,16 @@ export function TeamMemoryView({
     trustTier: TrustTier,
     override?: { title: string; content: string; note?: string; forceDistinct?: boolean },
   ) => {
+    if (override) {
+      if (!override.title.trim() || !override.content.trim()) {
+        onNotify({
+          type: 'warning',
+          title: 'Missing fields',
+          description: 'Standard title and rule specification cannot be blank.',
+        });
+        return;
+      }
+    }
     setBusyId(item.id);
     try {
       if (
@@ -391,8 +409,47 @@ export function TeamMemoryView({
     );
   }
 
+  if (error && !data) {
+    return (
+      <div className="surface-panel rounded-xl p-6 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-red-700 dark:text-red-400">
+            Failed to load team memory
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-[#9D9D9D]">{error}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void onRefresh()}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg text-white bg-teal-600 hover:bg-teal-700 dark:bg-[#0E639C] dark:hover:bg-[#1177BB] transition-colors whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-page-enter">
+      {error && (
+        <div
+          role="alert"
+          className="surface-panel rounded-xl px-5 py-3.5 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-red-700 dark:text-red-400 font-medium">
+            Could not refresh team memory: {error}
+          </span>
+          <button
+            type="button"
+            onClick={() => void onRefresh()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-[#3E3E42] bg-white/80 dark:bg-[#3C3C3C] text-slate-800 dark:text-[#D4D4D4] hover:bg-white dark:hover:bg-[#46464A] shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
       {/* Header Control Surface */}
       <div className="surface-panel rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -807,7 +864,7 @@ export function TeamMemoryView({
                   <p className="text-slate-700 dark:text-[#D4D4D4]">{act.summary}</p>
                 </div>
                 <div className="text-slate-500 dark:text-[#6A6A6A] tabular-nums whitespace-nowrap">
-                  {new Date(act.createdAt).toLocaleString()}
+                  {formatTimestampSafe(act.createdAt)}
                 </div>
               </div>
             ))
@@ -859,7 +916,7 @@ export function TeamMemoryView({
                   <p className="text-slate-700 dark:text-[#D4D4D4]">{act.summary}</p>
                 </div>
                 <div className="text-slate-500 dark:text-[#6A6A6A] tabular-nums whitespace-nowrap">
-                  {new Date(act.createdAt).toLocaleString()}
+                  {formatTimestampSafe(act.createdAt)}
                 </div>
               </div>
             ))
@@ -1097,7 +1154,7 @@ export function TeamMemoryView({
                 <div className="pt-2.5 border-t border-stone-200/60 dark:border-[#3E3E42] flex flex-wrap items-center justify-between gap-3 text-xs">
                   <span className="text-slate-500 dark:text-[#9D9D9D] tabular-nums">
                     Source: <span className="font-mono">{item.sourceContext}</span> · Updated{' '}
-                    {new Date(item.updatedAt).toLocaleString()}
+                    {formatTimestampSafe(item.updatedAt)}
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1324,7 +1381,7 @@ export function TeamMemoryView({
                         )}
                       </div>
                       <span className="text-[11px] text-slate-500 dark:text-[#9D9D9D] tabular-nums whitespace-nowrap">
-                        {new Date(h.timestamp).toLocaleString()}
+                        {formatTimestampSafe(h.timestamp)}
                       </span>
                     </div>
                   ))}

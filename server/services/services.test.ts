@@ -191,3 +191,23 @@ def get_user(username: str):
   assert.equal(goodValidation.staticIssuesAfter, 0);
 });
 
+test('parseAndValidateGroqResponse strips <think> blocks and clamps out-of-range lines', () => {
+  const raw = `<think>Reasoning about lines...</think>\nHere is the review:\n{"overallSummary":"Checked.","findings":[{"title":"Bad line","category":"Code Quality","severity":"Low","line":9999,"endLine":-5,"explanation":"Out of range line.","recommendation":"Fix it."}]}`;
+  const parsed = parseAndValidateGroqResponse(raw, 'sample.py', [], 'line1\nline2\nline3');
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.findings[0].line, 3);
+  assert.equal(parsed.findings[0].endLine, 3);
+});
+
+test('validatePythonAutoFix handles null-byte correctedCode without throwing', async () => {
+  const beforeAst = await analyzePythonAst('x = 1\n');
+  const res = await validatePythonAutoFix({
+    originalAst: beforeAst,
+    correctedCode: 'x = "\x00"\n',
+    targetRuleId: 'CM-SEC-SQLI',
+  });
+  assert.equal(res.validSyntax, false);
+  assert.ok(res.syntaxError);
+  assert.equal(res.targetRuleResolved, false);
+});
+

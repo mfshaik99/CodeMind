@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Calendar, FileCode2, Filter, RotateCcw, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Calendar,
+  FileCode2,
+  Filter,
+  RefreshCw,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import type { ReviewListItem, SeverityLevel } from '../types';
 import {
   filterAndSortReviews,
@@ -12,6 +21,8 @@ import { SeverityIndicator, riskTextColor } from './SeverityTag';
 interface ReviewHistoryViewProps {
   reviews: ReviewListItem[];
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onOpenReview: (reviewId: string) => void;
   onNavigateNew: () => void;
 }
@@ -19,6 +30,8 @@ interface ReviewHistoryViewProps {
 export function ReviewHistoryView({
   reviews,
   loading,
+  error,
+  onRetry,
   onOpenReview,
   onNavigateNew,
 }: ReviewHistoryViewProps) {
@@ -61,8 +74,54 @@ export function ReviewHistoryView({
     );
   }
 
+  if (error && reviews.length === 0) {
+    return (
+      <div className="surface-panel rounded-xl p-6 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <h2 className="text-base font-semibold text-red-700 dark:text-red-400">
+              Failed to load review history
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-[#9D9D9D]">{error}</p>
+          </div>
+        </div>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg text-white bg-teal-600 hover:bg-teal-700 dark:bg-[#0E639C] dark:hover:bg-[#1177BB] transition-colors whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 animate-page-enter">
+      {error && (
+        <div
+          role="alert"
+          className="surface-panel rounded-xl px-5 py-3.5 border-red-200 dark:border-red-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-red-700 dark:text-red-400 font-medium">
+            Could not refresh review history: {error}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-[#3E3E42] bg-white/80 dark:bg-[#3C3C3C] text-slate-800 dark:text-[#D4D4D4] hover:bg-white dark:hover:bg-[#46464A] shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
       {/* Filter & Sort Controls */}
       <div className="surface-panel rounded-xl p-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">

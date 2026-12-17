@@ -40,16 +40,38 @@ export interface ParsedGroqReview {
   findings: ReviewFinding[];
 }
 
+export function extractJsonObjectString(rawText: string): string {
+  let cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+
+  const fencedMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fencedMatch && fencedMatch[1]) {
+    cleaned = fencedMatch[1].trim();
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+
+  try {
+    JSON.parse(cleaned);
+    return cleaned;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return cleaned.slice(firstBrace, lastBrace + 1);
+    }
+    return cleaned;
+  }
+}
+
 export function parseAndValidateGroqResponse(
   rawText: string,
   fileName: string,
   recalledMemories: RecalledMemory[] = [],
   sourceCode?: string,
 ): ParsedGroqReview {
-  let cleaned = rawText.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  }
+  const cleaned = extractJsonObjectString(rawText);
 
   let parsed: unknown;
   try {
@@ -58,7 +80,7 @@ export function parseAndValidateGroqResponse(
     throw new Error('Groq returned a non-JSON response that could not be parsed.');
   }
 
-  if (!parsed || typeof parsed !== 'object') {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Groq response root must be a JSON object.');
   }
 
@@ -71,6 +93,7 @@ export function parseAndValidateGroqResponse(
   const rawFindings = Array.isArray(obj.findings) ? obj.findings : [];
   const findings: ReviewFinding[] = [];
   const codeLines = sourceCode ? sourceCode.split(/\r?\n/) : [];
+  const maxLine = codeLines.length;
 
   for (let i = 0; i < rawFindings.length; i++) {
     const item = rawFindings[i];
@@ -83,14 +106,16 @@ export function parseAndValidateGroqResponse(
 
     if (!title || !explanation) continue;
 
-    const line =
+    const rawLine =
       typeof f.line === 'number' && Number.isFinite(f.line) && f.line > 0
         ? Math.floor(f.line)
         : 1;
-    const endLine =
+    const line = maxLine > 0 ? Math.min(rawLine, maxLine) : rawLine;
+    const rawEndLine =
       typeof f.endLine === 'number' && Number.isFinite(f.endLine) && f.endLine >= line
         ? Math.floor(f.endLine)
         : line;
+    const endLine = maxLine > 0 ? Math.min(Math.max(line, rawEndLine), maxLine) : rawEndLine;
 
     const rawConfidence =
       typeof f.confidence === 'string' ? f.confidence.trim().toLowerCase() : 'medium';

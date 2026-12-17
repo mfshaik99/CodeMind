@@ -9,7 +9,12 @@ import type {
   RecalledMemory,
   ReviewFinding,
 } from '../types.ts';
-import { getDefaultGroqModel, isGroqConfigured, sanitizeApiError } from './groqService.ts';
+import {
+  extractJsonObjectString,
+  getDefaultGroqModel,
+  isGroqConfigured,
+  sanitizeApiError,
+} from './groqService.ts';
 
 export async function validatePythonAutoFix(params: {
   originalAst: PythonAstMetrics;
@@ -31,7 +36,20 @@ export async function validatePythonAutoFix(params: {
     };
   }
 
-  const afterAst = await analyzePythonAst(params.correctedCode);
+  let afterAst: PythonAstMetrics;
+  try {
+    afterAst = await analyzePythonAst(params.correctedCode);
+  } catch (err) {
+    return {
+      validSyntax: false,
+      syntaxError: err instanceof Error ? err.message : 'Unable to validate Python AST.',
+      staticIssuesBefore: staticBefore,
+      staticIssuesAfter: staticBefore,
+      targetRuleResolved: false,
+      remainingStaticRules: params.originalAst.findings.map((f) => f.ruleId),
+      checkedAt,
+    };
+  }
   const remainingRules = afterAst.findings.map((f) => f.ruleId);
 
   let targetRuleResolved = false;
@@ -72,10 +90,7 @@ export function parseAutoFixResponse(rawText: string): {
   explanation: string;
   changeSummary: string;
 } {
-  let cleaned = rawText.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  }
+  const cleaned = extractJsonObjectString(rawText);
 
   let parsed: unknown;
   try {
@@ -84,7 +99,7 @@ export function parseAutoFixResponse(rawText: string): {
     throw new Error('Groq AutoFix returned non-JSON output.');
   }
 
-  if (!parsed || typeof parsed !== 'object') {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Groq AutoFix response must be a JSON object.');
   }
 
@@ -212,6 +227,21 @@ ${sanitizeCodeForPrompt(params.sourceCode)}
       ...parsed,
     };
   } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 401 || status === 403) {
+      return {
+        ok: false,
+        status: 'failed',
+        error: 'Groq API authentication failed. Verify GROQ_API_KEY in server secrets.',
+      };
+    }
+    if (status === 429) {
+      return {
+        ok: false,
+        status: 'failed',
+        error: 'Groq API rate limit reached. Please retry shortly or switch to another configured model.',
+      };
+    }
     return {
       ok: false,
       status: 'failed',

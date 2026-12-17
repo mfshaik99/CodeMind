@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Brain,
@@ -115,6 +115,10 @@ export function ReviewReportView({
   const [editedCodeDraft, setEditedCodeDraft] = useState<string>('');
   const [busyFixId, setBusyFixId] = useState<string | null>(null);
   const [runningVerificationId, setRunningVerificationId] = useState<string | null>(null);
+  const activeFeedbackTargetRef = useRef<string | null>(null);
+
+  const findingsList = review.findings ?? [];
+  const recalledMemoriesList = review.recalledMemories ?? [];
 
   useEffect(() => {
     const map: Record<string, AutoFixRecord> = {};
@@ -122,12 +126,13 @@ export function ReviewReportView({
       map[fix.findingId] = fix;
     }
     setAutoFixesByFinding(map);
-    setExpandedIds(new Set(review.findings.slice(0, 4).map((f) => f.id)));
+    setExpandedIds(new Set((review.findings ?? []).slice(0, 4).map((f) => f.id)));
     setEditingFixFindingId(null);
     setActiveActionFinding(null);
+    activeFeedbackTargetRef.current = null;
   }, [review.id, initialAutoFixes]);
 
-  const filteredFindings = review.findings.filter((f) => {
+  const filteredFindings = findingsList.filter((f) => {
     if (categoryFilter === 'all') return true;
     if (categoryFilter === 'security') {
       return f.reviewerDimension === 'Security' || f.category === 'Security Vulnerabilities';
@@ -165,6 +170,7 @@ export function ReviewReportView({
     f: ReviewFinding,
     mode: 'approve-confirm' | 'correct',
   ) => {
+    activeFeedbackTargetRef.current = f.id;
     setExpandedIds((prev) => new Set(prev).add(f.id));
     setActiveActionFinding({ id: f.id, mode });
     setDeveloperNote(f.developerNote ?? '');
@@ -180,9 +186,13 @@ export function ReviewReportView({
         title: f.title,
         content: ruleText,
       });
-      setDuplicateCandidates(dups);
+      if (activeFeedbackTargetRef.current === f.id) {
+        setDuplicateCandidates(dups);
+      }
     } catch {
-      setDuplicateCandidates([]);
+      if (activeFeedbackTargetRef.current === f.id) {
+        setDuplicateCandidates([]);
+      }
     }
   };
 
@@ -286,6 +296,14 @@ export function ReviewReportView({
     action: 'accept' | 'reject' | 'edit',
     correctedCode?: string,
   ) => {
+    if (action === 'edit' && (!correctedCode || !correctedCode.trim())) {
+      onNotify({
+        type: 'warning',
+        title: 'Corrected code required',
+        description: 'Enter non-empty Python code before saving an edited AutoFix.',
+      });
+      return;
+    }
     setBusyFixId(fix.id);
     try {
       const updated = await submitAutoFixDecision(review.id, findingId, fix.id, {
@@ -404,7 +422,7 @@ export function ReviewReportView({
               <span aria-hidden="true">·</span>
               <span>Python 3.11</span>
               <span aria-hidden="true">·</span>
-              <span>{review.staticAnalysis.linesOfCode} lines</span>
+              <span>{review.staticAnalysis?.linesOfCode ?? 0} lines</span>
               {durationLabel && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -506,7 +524,7 @@ export function ReviewReportView({
           <div className="flex items-center gap-2">
             <Brain className="h-4 w-4 text-teal-600 dark:text-[#569CD6] shrink-0" aria-hidden="true" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Recalled Hindsight Team Memories ({review.recalledMemories.length})
+              Recalled Hindsight Team Memories ({recalledMemoriesList.length})
             </h3>
           </div>
           <span className="text-xs text-slate-500 dark:text-[#9D9D9D]">
@@ -518,13 +536,13 @@ export function ReviewReportView({
           </span>
         </div>
 
-        {review.recalledMemories.length === 0 ? (
+        {recalledMemoriesList.length === 0 ? (
           <p className="mt-2 text-xs text-slate-600 dark:text-[#9D9D9D]">
             No prior team memories matched this code context. Approve verified standards below so future reviews recall and cite them automatically.
           </p>
         ) : (
           <div className="mt-3 divide-y divide-stone-200/60 dark:divide-[#3E3E42] border-t border-stone-200/60 dark:border-[#3E3E42]">
-            {review.recalledMemories.map((mem) => (
+            {recalledMemoriesList.map((mem) => (
               <div key={mem.id} className="py-3 text-xs space-y-1">
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-teal-700 dark:text-[#4EC9B0]">
                   <span>

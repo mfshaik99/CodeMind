@@ -9,23 +9,50 @@ import type {
 } from './types';
 import type { MemoryProposal, ReviewCategory, SeverityLevel, TrustTier } from '../server/types';
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const { timeoutMs = 20_000, ...fetchInit } = init ?? {};
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...fetchInit,
+      signal: fetchInit.signal ?? controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(fetchInit.headers ?? {}),
+      },
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out. The server or AI provider took too long to respond.');
+    }
+    throw new Error('Unable to reach the CodeMind AI server. Please check your connection and try again.');
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? ((await res.json().catch(() => ({}))) as Record<string, unknown>)
+    : {};
+
   if (!res.ok) {
     const message =
       typeof data.error === 'string' && data.error.trim()
         ? data.error
-        : `Request failed with status ${res.status}`;
+        : `Request failed (${res.status}${res.statusText ? ` ${res.statusText}` : ''})`;
     throw new Error(message);
   }
+
+  if (!contentType.includes('application/json')) {
+    throw new Error('Received an unexpected non-JSON response from the server.');
+  }
+
   return data as T;
 }
 
@@ -44,6 +71,7 @@ export async function submitReview(payload: {
   const res = await requestJson<{ review: ReviewRecord }>('/api/reviews', {
     method: 'POST',
     body: JSON.stringify(payload),
+    timeoutMs: 65_000,
   });
   return res.review;
 }
@@ -76,6 +104,7 @@ export async function generateFindingAutoFix(
     {
       method: 'POST',
       body: JSON.stringify({ developerHint }),
+      timeoutMs: 65_000,
     },
   );
   return res.fix;
@@ -195,6 +224,7 @@ export function triggerReflect(question?: string): Promise<{
   return requestJson('/api/memories/reflect', {
     method: 'POST',
     body: JSON.stringify({ question }),
+    timeoutMs: 65_000,
   });
 }
 

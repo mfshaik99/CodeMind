@@ -7,7 +7,7 @@ import {
   normalizeCategory,
   normalizeSeverity,
   sanitizeCodeForPrompt,
-} from './pythonAst';
+} from './pythonAst.ts';
 
 test('Python AST detects SQL injection via f-string and variable assignment', async () => {
   const code = `
@@ -228,7 +228,7 @@ def run_shell(cmd: str):
 });
 
 test('mergeFindings deduplicates overlapping static AST and memory_standard AI findings on same line', async () => {
-  const { mergeFindings } = await import('./pythonAst');
+  const { mergeFindings } = await import('./pythonAst.ts');
   const staticFindings = buildStaticFindings(
     {
       validSyntax: true,

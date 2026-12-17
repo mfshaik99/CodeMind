@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeLineDiff } from './diff';
-import { findSimilarMemories, rankAndFilterMemories } from './memoryUtils';
-import type { MemoryProposal, RecalledMemory } from '../types';
+import { computeLineDiff } from './diff.ts';
+import { findSimilarMemories, rankAndFilterMemories } from './memoryUtils.ts';
+import type { MemoryProposal, RecalledMemory } from '../types.ts';
 
 test('computeLineDiff accurately detects added, removed, and modified lines', () => {
   const before = [

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
 import { Pool } from 'pg';
 import type {
   AutoFixRecord,
@@ -10,9 +10,9 @@ import type {
   ReviewFinding,
   ReviewRecord,
   TrustTier,
-} from '../types';
-import { getDefaultGroqModel } from '../services/groqService';
-import { getDefaultBankId } from '../services/hindsightService';
+} from '../types.ts';
+import { getDefaultGroqModel } from '../services/groqService.ts';
+import { getDefaultBankId } from '../services/hindsightService.ts';
 
 export interface AppSettings {
   groqModel: string;
@@ -30,9 +30,10 @@ interface ProposalMetadata {
 }
 
 class Store {
-  private sqlite: DatabaseSync | null = null;
+  private sqlite: DatabaseSyncType | null = null;
   private pgPool: Pool | null = null;
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
 
   public getEngine(): 'postgresql' | 'sqlite' {
     return process.env.DATABASE_URL?.trim() ? 'postgresql' : 'sqlite';
@@ -40,10 +41,12 @@ class Store {
 
   async init(): Promise<void> {
     if (this.initialized) return;
+    if (this.initPromise) return this.initPromise;
 
-    const dbUrl = process.env.DATABASE_URL?.trim();
-    if (dbUrl) {
-      this.pgPool = new Pool({ connectionString: dbUrl });
+    this.initPromise = (async () => {
+      const dbUrl = process.env.DATABASE_URL?.trim();
+      if (dbUrl) {
+        this.pgPool = new Pool({ connectionString: dbUrl, connectionTimeoutMillis: 8000 });
       await this.pgPool.query(`
         CREATE TABLE IF NOT EXISTS reviews (
           id TEXT PRIMARY KEY,
@@ -101,6 +104,7 @@ class Store {
         );
       `);
     } else {
+      const { DatabaseSync } = await import('node:sqlite');
       const dataDir = path.resolve(process.cwd(), '.data');
       fs.mkdirSync(dataDir, { recursive: true });
       const dbPath = path.join(dataDir, 'codemind.sqlite');
@@ -170,7 +174,15 @@ class Store {
       }
     }
 
-    this.initialized = true;
+      this.initialized = true;
+    })();
+
+    try {
+      await this.initPromise;
+    } catch (err) {
+      this.initPromise = null;
+      throw err;
+    }
   }
 
   async saveReview(review: ReviewRecord): Promise<void> {

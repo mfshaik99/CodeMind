@@ -5,9 +5,9 @@ import type {
   RecalledMemory,
   ReviewCategory,
   SeverityLevel,
-} from '../types';
-import { rankAndFilterMemories } from '../utils/memoryUtils';
-import { sanitizeApiError } from './groqService';
+} from '../types.ts';
+import { rankAndFilterMemories } from '../utils/memoryUtils.ts';
+import { sanitizeApiError } from './groqService.ts';
 
 export function getDefaultBankId(): string {
   const configured = process.env.HINDSIGHT_BANK_ID?.trim();

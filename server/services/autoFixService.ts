@@ -2,14 +2,14 @@ import Groq from 'groq-sdk';
 import {
   analyzePythonAst,
   sanitizeCodeForPrompt,
-} from '../analyzer/pythonAst';
+} from '../analyzer/pythonAst.ts';
 import type {
   AutoFixValidation,
   PythonAstMetrics,
   RecalledMemory,
   ReviewFinding,
-} from '../types';
-import { getDefaultGroqModel, isGroqConfigured, sanitizeApiError } from './groqService';
+} from '../types.ts';
+import { getDefaultGroqModel, isGroqConfigured, sanitizeApiError } from './groqService.ts';
 
 export async function validatePythonAutoFix(params: {
   originalAst: PythonAstMetrics;

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {
   parseAndValidateGroqResponse,
   sanitizeApiError,
-} from './groqService';
-import { parseAutoFixResponse, validatePythonAutoFix } from './autoFixService';
-import { buildRecallQuery } from './hindsightService';
-import { analyzePythonAst } from '../analyzer/pythonAst';
+} from './groqService.ts';
+import { parseAutoFixResponse, validatePythonAutoFix } from './autoFixService.ts';
+import { buildRecallQuery } from './hindsightService.ts';
+import { analyzePythonAst } from '../analyzer/pythonAst.ts';
 
 test('parseAndValidateGroqResponse grounds memory attribution in recalledMemories', () => {
   const payload = JSON.stringify({

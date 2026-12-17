@@ -11,7 +11,7 @@ import type {
   ReviewSummary,
   SeverityBreakdown,
   SeverityLevel,
-} from '../types';
+} from '../types.ts';
 
 const VALID_SEVERITIES: SeverityLevel[] = [
   'Critical',

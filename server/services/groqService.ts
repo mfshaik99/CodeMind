@@ -4,13 +4,13 @@ import {
   normalizeCategory,
   normalizeSeverity,
   sanitizeCodeForPrompt,
-} from '../analyzer/pythonAst';
+} from '../analyzer/pythonAst.ts';
 import type {
   AppliedMemoryExplanation,
   PythonAstMetrics,
   RecalledMemory,
   ReviewFinding,
-} from '../types';
+} from '../types.ts';
 
 export const AVAILABLE_GROQ_MODELS = [
   'openai/gpt-oss-120b',

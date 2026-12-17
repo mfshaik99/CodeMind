@@ -3,7 +3,7 @@ import type {
   MemoryProposal,
   PythonAstMetrics,
   RecalledMemory,
-} from '../types';
+} from '../types.ts';
 
 const STOP_WORDS = new Set([
   'the',

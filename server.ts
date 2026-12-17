@@ -12,17 +12,17 @@ import {
   mergeFindings,
   normalizeCategory,
   normalizeSeverity,
-} from './server/analyzer/pythonAst';
+} from './server/analyzer/pythonAst.ts';
 import {
   AVAILABLE_GROQ_MODELS,
   isGroqConfigured,
   runGroqCodeReview,
   sanitizeApiError,
-} from './server/services/groqService';
+} from './server/services/groqService.ts';
 import {
   generateGroqAutoFix,
   validatePythonAutoFix,
-} from './server/services/autoFixService';
+} from './server/services/autoFixService.ts';
 import {
   getHindsightDisplayUrl,
   isHindsightConfigured,
@@ -31,9 +31,9 @@ import {
   reflectWithHindsight,
   retainMemoryInHindsight,
   testHindsightConnection,
-} from './server/services/hindsightService';
-import { findSimilarMemories } from './server/utils/memoryUtils';
-import { store } from './server/db/store';
+} from './server/services/hindsightService.ts';
+import { findSimilarMemories } from './server/utils/memoryUtils.ts';
+import { store } from './server/db/store.ts';
 import type {
   AutoFixRecord,
   IntegrationStatus,
@@ -41,7 +41,7 @@ import type {
   ReviewFinding,
   ReviewRecord,
   TrustTier,
-} from './server/types';
+} from './server/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -91,7 +91,9 @@ async function getIntegrationStatus(): Promise<IntegrationStatus> {
 }
 
 async function createApp() {
-  await store.init();
+  void store.init().catch((err) => {
+    console.error('Database initialization warning:', err);
+  });
   const app = express();
   app.use(express.json({ limit: '512kb' }));
 
